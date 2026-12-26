@@ -62,4 +62,16 @@ class T(unittest.TestCase):
       cfg["max_stale_hours"]=0
       with self.assertRaises(ValueError):main(cfg,p/"out","2026-12-25")
       self.assertEqual((p/"out/current.json").read_bytes(),old)
+ def test_bounded_invalid_programmes(self):
+    from pipeline import setup,read_source,day_bounds
+    with tempfile.TemporaryDirectory() as d:
+      p=Path(d);f=p/"feed.xml";db=setup(p/"test.sqlite")
+      def write(bad):
+        row='<programme channel="x" start="20261225090000 +0300" stop="20261225100000 +0300"><title>Valid</title></programme>'
+        f.write_text('<!DOCTYPE tv SYSTEM "http://epg.it999.ru/xmltv.dtd"><tv><channel id="x"><display-name>Synthetic</display-name></channel>'+row*1000+row.replace("<title>Valid</title>","")*bad+'</tv>')
+      write(3);r=read_source(db,f,day_bounds("2026-12-25"),True)
+      self.assertEqual(r["invalid_programmes"],3);self.assertEqual(r["rows"],1000)
+      write(10)
+      with self.assertRaises(ValueError):read_source(db,f,day_bounds("2026-12-25"),True)
+      db.close()
 if __name__=="__main__":unittest.main()

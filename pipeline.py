@@ -71,10 +71,10 @@ def read_source(db,path,bounds,factual_only=False):
     """Store one source in disk table; never store full XML document in memory."""
     db.execute("DELETE FROM raw_channels");db.execute("DELETE FROM raw_rows");db.execute("DELETE FROM raw_quarantine")
     lo,today,tomorrow,hi=bounds
-    count=0;total_channels=0;missing_id=0;duplicate_same=0;duplicate_conflicting=0;raw=0;rows=0;min_start=None;max_stop=None;name=[];stack=[];attr={};full=[];lite=[];size=0;mode=None;capture=False;title_depth=0;title_seen=False
+    count=0;programme_records=0;invalid_programmes=0;invalid_timestamps=0;total_channels=0;missing_id=0;duplicate_same=0;duplicate_conflicting=0;raw=0;rows=0;min_start=None;max_stop=None;name=[];stack=[];attr={};full=[];lite=[];size=0;mode=None;capture=False;title_depth=0;title_seen=False
     def reject(*a):raise ValueError("entity forbidden")
     def dtd(n,s,p,i):
-        if n!="tv" or i or p or s not in ("xmltv.dtd","http://xmltv.org/dtd/xmltv.dtd","https://xmltv.org/dtd/xmltv.dtd","https://epgx.net/xmltv.dtd"):raise ValueError("DTD rejected")
+        if n!="tv" or i or p or s not in ("xmltv.dtd","http://xmltv.org/dtd/xmltv.dtd","https://xmltv.org/dtd/xmltv.dtd","https://epgx.net/xmltv.dtd","http://epg.it999.ru/xmltv.dtd"):raise ValueError("DTD rejected")
     x=expat.ParserCreate();x.StartDoctypeDeclHandler=dtd;x.EntityDeclHandler=reject;x.ExternalEntityRefHandler=reject;x.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
     def append(lst,text):
         nonlocal size
@@ -105,7 +105,7 @@ def read_source(db,path,bounds,factual_only=False):
                 append(lite,escape(v))
                 if v.strip():title_seen=True
     def end(tag):
-        nonlocal mode,capture,title_depth,count,total_channels,missing_id,duplicate_same,duplicate_conflicting,rows,min_start,max_stop
+        nonlocal mode,capture,title_depth,count,programme_records,invalid_programmes,invalid_timestamps,total_channels,missing_id,duplicate_same,duplicate_conflicting,rows,min_start,max_stop
         if mode and len(stack)>2:
             append(full,"</"+tag+">")
             if title_depth:
@@ -133,8 +133,13 @@ def read_source(db,path,bounds,factual_only=False):
                 stack.pop();return
             db.execute("INSERT INTO raw_channels VALUES (?,?,?)",(i,v,sig));count+=1
         elif mode=="programme" and len(stack)==2:
-            i=attr.get("channel");a=ts(attr.get("start"));b=ts(attr.get("stop"))
-            if b<=a or not title_seen:raise ValueError("invalid programme")
+            programme_records+=1
+            i=attr.get("channel")
+            try:a=ts(attr.get("start"));b=ts(attr.get("stop"))
+            except ValueError:
+                invalid_timestamps+=1;mode=None;stack.pop();return
+            if b<=a or not title_seen:
+                invalid_programmes+=1;mode=None;stack.pop();return
             if not i or not i.strip() or len(i)>512:i=""
             min_start=a if min_start is None else min(min_start,a);max_stop=b if max_stop is None else max(max_stop,b)
             if a<hi and b>lo:
@@ -155,6 +160,8 @@ def read_source(db,path,bounds,factual_only=False):
     unknown_rows=db.execute("SELECT COUNT(*) FROM raw_rows r LEFT JOIN raw_channels c USING(id) WHERE c.id IS NULL").fetchone()[0]
     # Source-level bounded quarantine, fail closed if data loss exceeds 2% or 500 records.
     bad_channels=missing_id+duplicate_conflicting
+    if (invalid_programmes+invalid_timestamps)>1000 or (invalid_programmes+invalid_timestamps)/max(programme_records,1)>.005:
+        raise ValueError("invalid programme threshold exceeded")
     if bad_channels>500 or bad_channels/max(total_channels,1)>0.02 or unknown_rows/max(rows,1)>0.02:
         raise ValueError("channel quarantine threshold exceeded")
     db.execute("DELETE FROM raw_rows WHERE id NOT IN (SELECT id FROM raw_channels)")
@@ -162,7 +169,7 @@ def read_source(db,path,bounds,factual_only=False):
     if not count or not rows:raise ValueError("empty usable coverage")
     daily=db.execute("SELECT COUNT(DISTINCT id) FROM raw_rows WHERE start<? AND stop>?",(tomorrow,today)).fetchone()[0]
     if not daily:raise ValueError("no current day coverage")
-    return {"channels":count,"rows":rows,"channel_records":total_channels,"duplicate_same":duplicate_same,"duplicate_conflicting":duplicate_conflicting,"missing_id":missing_id,"quarantined_ids":quarantined,"quarantined_rows":unknown_rows,"day_channels":daily,"coverage_start":dt(min_start),"coverage_end":dt(max_stop),"decoded_bytes":raw}
+    return {"channels":count,"rows":rows,"programme_records":programme_records,"invalid_programmes":invalid_programmes,"invalid_timestamps":invalid_timestamps,"channel_records":total_channels,"duplicate_same":duplicate_same,"duplicate_conflicting":duplicate_conflicting,"missing_id":missing_id,"quarantined_ids":quarantined,"quarantined_rows":unknown_rows,"day_channels":daily,"coverage_start":dt(min_start),"coverage_end":dt(max_stop),"decoded_bytes":raw}
 def canonical(src,raw,cfg):
     return cfg.get("approved",{}).get(src["name"]+":"+raw,raw if src.get("base") else src.get("id_namespace",src["name"])+":"+raw)
 def merge_source(db,src,cfg):
