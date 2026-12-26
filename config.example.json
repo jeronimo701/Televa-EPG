@@ -1,0 +1,10 @@
+{
+  "required_families": ["synthetic"],
+  "sources": [
+    {"name":"synthetic","family":"synthetic","base":true,"path":"my-synthetic.xml.gz","permission":"synthetic"}
+  ],
+  "approved": {},
+  "authorized_urls": [],
+  "logo_links": {},
+  "max_stale_hours": 48
+}

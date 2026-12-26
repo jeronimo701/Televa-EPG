@@ -1,0 +1,66 @@
+{
+  "channels": 4000,
+  "rows": 480000,
+  "input_gzip": 30365238,
+  "generation_seconds": 13.17,
+  "pipeline_seconds": 70.99,
+  "peak_rss_kib": 56648,
+  "sizes": {
+    "day-square.xml.gz": {
+      "xml": 16491835,
+      "gzip": 1962711,
+      "programmes": 32000,
+      "target_exceeded": false,
+      "sha256": "8f118c7dbc2219e85bd7096ef04d949c10de7d8aab12733f337cd55a6868fd77"
+    },
+    "day-square-lite.xml.gz": {
+      "xml": 5172003,
+      "gzip": 351230,
+      "programmes": 32000,
+      "target_exceeded": false,
+      "sha256": "9b16695a6dd8a4044b9e9254926f9ba495fda74da86743529713d65e1c115da1"
+    },
+    "day-rect.xml.gz": {
+      "xml": 16491835,
+      "gzip": 1962711,
+      "programmes": 32000,
+      "target_exceeded": false,
+      "sha256": "5a5ef9e19b85a359ce703b4c0b9b14c9efff9263959c1831d8fac4c6a1614f94"
+    },
+    "day-rect-lite.xml.gz": {
+      "xml": 5172003,
+      "gzip": 351230,
+      "programmes": 32000,
+      "target_exceeded": false,
+      "sha256": "31b780764fd6be6389859dfcf32df40765c0655be208cc914d8c150b11a75ecc"
+    },
+    "week-square.xml.gz": {
+      "xml": 240742792,
+      "gzip": 30425808,
+      "programmes": 480000,
+      "target_exceeded": false,
+      "sha256": "e3b56131536d9ade3957b63360f40ec299aabb3689ddf9b6d5a96b01d1db5552"
+    },
+    "week-square-lite.xml.gz": {
+      "xml": 70903726,
+      "gzip": 5101624,
+      "programmes": 480000,
+      "target_exceeded": false,
+      "sha256": "a2b6121ad76c4f5986cd003b0e9952226e8f9f4112ca1fd73f691fd42694fc74"
+    },
+    "week-rect.xml.gz": {
+      "xml": 240742792,
+      "gzip": 30425808,
+      "programmes": 480000,
+      "target_exceeded": false,
+      "sha256": "08b787a7216d5dc18d2e1efb6dc113292e503ebda1ef8ba435794019cb5e8942"
+    },
+    "week-rect-lite.xml.gz": {
+      "xml": 70903726,
+      "gzip": 5101624,
+      "programmes": 480000,
+      "target_exceeded": false,
+      "sha256": "cc2caa35ce41336d4e909585f434763b50041dae9f0002c7e76dc1a3492b9bfa"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+*.xml
+*.xml.gz
+*.png
+*.zip
+cache/
+generation-*/
+current.json
+local-config.json
+private-output/
+private-cache/
+*.input
+*.sqlite
+*.sqlite-*
+bench-result.json
