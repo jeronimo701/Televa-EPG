@@ -1,0 +1,44 @@
+name: Publish validated Televa EPG
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_publication:
+        description: Confirm authorized public merged XMLTV publication
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: televa-epg-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'jeronimo701/Televa-EPG' && github.ref == 'refs/heads/main' && inputs.confirm_publication == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline regression tests
+        run: python3 -m unittest -v
+      - name: Build and verify eight real gzip assets
+        shell: bash
+        run: |
+          set +e
+          PYTHONDONTWRITEBYTECODE=1 python3 -u control_audit.py --release-output "$RUNNER_TEMP/televa-epg-output" --confirmed-publication-rights
+          rc=$?
+          set -e
+          if test -f control-report.json; then cat control-report.json; fi
+          exit "$rc"
+      - name: Upload verified draft and atomically promote latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TELEVA_PUBLICATION_AUTHORIZED: 'true'
+        run: python3 -u release_publication.py "$RUNNER_TEMP/televa-epg-output/ready" --publish-authorized
+      - name: Remove transient generated files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/televa-epg-output" control-report.json
