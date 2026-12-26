@@ -1,0 +1,28 @@
+name: Real EPG count-only control
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: televa-count-only-control
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Offline synthetic regression
+        run: python3 -m unittest -v
+      - name: Measure real sources (no EPG artifacts)
+        shell: bash
+        run: |
+          set +e
+          PYTHONDONTWRITEBYTECODE=1 python3 -u control_audit.py
+          rc=$?
+          set -e
+          if test -f control-report.json; then cat control-report.json; fi
+          rm -f control-report.json
+          exit "$rc"
