@@ -44,4 +44,22 @@ class T(unittest.TestCase):
       db=setup(p/"db")
       with self.assertRaises(ValueError):read_source(db,f,day_bounds("2026-12-25"))
       db.close()
+ def test_quarantine_and_factual(self):
+    from pipeline import setup,read_source,day_bounds
+    with tempfile.TemporaryDirectory() as d:
+      p=Path(d);f=p/"feed.xml"
+      chans="".join(f'<channel id="{i}"><display-name>Synth {i}</display-name></channel>' for i in range(200))
+      rows="".join(f'<programme channel="{i}" start="20261225090000 +0300" stop="20261225100000 +0300"><title>Test</title><desc>Private description</desc><icon src="https://example.invalid/art.png"/></programme>' for i in range(200))
+      f.write_text('<!DOCTYPE tv SYSTEM "https://epgx.net/xmltv.dtd"><tv>'+chans+'<channel id="0"><display-name>Synth 0</display-name></channel><channel id="1"><display-name>Different</display-name></channel><channel><display-name>No ID</display-name></channel>'+rows+'</tv>')
+      cfg={"required_families":["test"],"sources":[{"name":"test","family":"test","base":True,"path":str(f),"permission":"private_audit","rights_note":"synthetic test of private mode"}],"factual_only":True,"logo_links":{"0":{"square":"https://example.invalid/logo.png"}}}
+      r=main(cfg,p/"out","2026-12-25")
+      stats=next(v for v in r["sources"] if v["status"]=="fresh")
+      self.assertEqual(stats["duplicate_same"],1);self.assertEqual(stats["duplicate_conflicting"],1);self.assertEqual(stats["missing_id"],1);self.assertEqual(stats["quarantined_ids"],1);self.assertEqual(stats["quarantined_rows"],1);self.assertEqual(r["channels"],199);self.assertEqual(len(r["sizes"]),4)
+      g=p/"out"/json.loads((p/"out/current.json").read_text())["generation"]
+      tv=ET.fromstring(gzip.decompress((g/"day-square-lite.xml.gz").read_bytes()));self.assertEqual(len(tv.findall("programme")),199);self.assertFalse(tv.findall("programme/desc"));self.assertFalse(tv.findall("programme/icon"));self.assertFalse(tv.findall("channel/icon"))
+      old=(p/"out/current.json").read_bytes()
+      f.write_text('<tv>'+chans+('<channel><display-name>Missing</display-name></channel>'*30)+rows+'</tv>')
+      cfg["max_stale_hours"]=0
+      with self.assertRaises(ValueError):main(cfg,p/"out","2026-12-25")
+      self.assertEqual((p/"out/current.json").read_bytes(),old)
 if __name__=="__main__":unittest.main()

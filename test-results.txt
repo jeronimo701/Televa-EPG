@@ -1,5 +1,10 @@
+test_cli (test_merge.T.test_cli) ... ok
+test_entity_rejected (test_pipeline.T.test_entity_rejected) ... ok
+test_production_pipeline (test_pipeline.T.test_production_pipeline) ... ok
+test_quarantine_and_factual (test_pipeline.T.test_quarantine_and_factual) ... ok
+
 ----------------------------------------------------------------------
-Ran 3 tests in 0.396s
+Ran 4 tests in 0.254s
 
 OK
 {

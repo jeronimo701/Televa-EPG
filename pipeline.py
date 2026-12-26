@@ -35,7 +35,8 @@ def query(db,q,args=()):return db.execute(q,args)
 def setup(path):
     d=sqlite3.connect(path)
     d.executescript("""PRAGMA cache_size=-16384; PRAGMA temp_store=FILE; PRAGMA journal_mode=DELETE;
-    CREATE TABLE raw_channels(id TEXT PRIMARY KEY,name TEXT);
+    CREATE TABLE raw_channels(id TEXT PRIMARY KEY,name TEXT,sig TEXT);
+    CREATE TABLE raw_quarantine(id TEXT PRIMARY KEY);
     CREATE TABLE raw_rows(id TEXT,start INTEGER,stop INTEGER,full TEXT,lite TEXT);
     CREATE TABLE channels(id TEXT PRIMARY KEY,name TEXT);
     CREATE TABLE aliases(source TEXT,raw TEXT,id TEXT,PRIMARY KEY(source,raw));
@@ -52,7 +53,7 @@ def fetch(src,path,cfg):
     else:
         url=src.get("url","");u=urlsplit(url)
         if u.scheme!="https" or u.username or u.password or u.fragment or url not in cfg.get("authorized_urls",[]):raise ValueError("URL not explicitly authorized")
-        if src.get("permission")!="authorized" or not src.get("rights_note"):raise ValueError("source rights not configured")
+        if src.get("permission") not in ("authorized","private_audit") or not src.get("rights_note"):raise ValueError("source rights not configured")
         f=build_opener(NoRedirect()).open(Request(url,headers={"Accept-Encoding":"identity","User-Agent":"Televa-EPG/0.2"}),timeout=20)
     n=0;t=time.monotonic()
     with f,path.open("wb") as out:
@@ -66,14 +67,14 @@ def fetch(src,path,cfg):
     with path.open("rb") as f:
         if f.read(2)==b"\x1f\x8b" and n>MAX_GZ:raise ValueError("compressed cap")
     return n
-def read_source(db,path,bounds):
+def read_source(db,path,bounds,factual_only=False):
     """Store one source in disk table; never store full XML document in memory."""
-    db.execute("DELETE FROM raw_channels");db.execute("DELETE FROM raw_rows")
+    db.execute("DELETE FROM raw_channels");db.execute("DELETE FROM raw_rows");db.execute("DELETE FROM raw_quarantine")
     lo,today,tomorrow,hi=bounds
-    count=0;raw=0;rows=0;min_start=None;max_stop=None;name=[];stack=[];attr={};full=[];lite=[];size=0;mode=None;capture=False;title_depth=0;title_seen=False
+    count=0;total_channels=0;missing_id=0;duplicate_same=0;duplicate_conflicting=0;raw=0;rows=0;min_start=None;max_stop=None;name=[];stack=[];attr={};full=[];lite=[];size=0;mode=None;capture=False;title_depth=0;title_seen=False
     def reject(*a):raise ValueError("entity forbidden")
     def dtd(n,s,p,i):
-        if n!="tv" or i or p or s not in ("xmltv.dtd","http://xmltv.org/dtd/xmltv.dtd","https://xmltv.org/dtd/xmltv.dtd"):raise ValueError("DTD rejected")
+        if n!="tv" or i or p or s not in ("xmltv.dtd","http://xmltv.org/dtd/xmltv.dtd","https://xmltv.org/dtd/xmltv.dtd","https://epgx.net/xmltv.dtd"):raise ValueError("DTD rejected")
     x=expat.ParserCreate();x.StartDoctypeDeclHandler=dtd;x.EntityDeclHandler=reject;x.ExternalEntityRefHandler=reject;x.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
     def append(lst,text):
         nonlocal size
@@ -104,7 +105,7 @@ def read_source(db,path,bounds):
                 append(lite,escape(v))
                 if v.strip():title_seen=True
     def end(tag):
-        nonlocal mode,capture,title_depth,count,rows,min_start,max_stop
+        nonlocal mode,capture,title_depth,count,total_channels,missing_id,duplicate_same,duplicate_conflicting,rows,min_start,max_stop
         if mode and len(stack)>2:
             append(full,"</"+tag+">")
             if title_depth:
@@ -113,15 +114,31 @@ def read_source(db,path,bounds):
             if mode=="channel" and len(stack)==3 and tag=="display-name":capture=False
         if mode=="channel" and len(stack)==2:
             i=attr.get("id")
-            if not i or len(i)>512:raise ValueError("invalid channel id")
-            db.execute("INSERT INTO raw_channels VALUES (?,?)",(i,"".join(name).strip()[:4096] or i));count+=1;mode=None
-            if count>50000:raise ValueError("channel cap")
+            total_channels+=1;mode=None
+            if total_channels>50000:raise ValueError("channel cap")
+            if not i or not i.strip() or len(i)>512:
+                missing_id+=1;stack.pop();return
+            v="".join(name).strip()[:4096] or i
+            if db.execute("SELECT 1 FROM raw_quarantine WHERE id=?",(i,)).fetchone():
+                duplicate_conflicting+=1;stack.pop();return
+            sig=hashlib.sha256("".join(full).encode()).hexdigest()
+            prior=db.execute("SELECT name,sig FROM raw_channels WHERE id=?",(i,)).fetchone()
+            if prior:
+                if prior==(v,sig):duplicate_same+=1
+                else:
+                    duplicate_conflicting+=1
+                    db.execute("INSERT INTO raw_quarantine VALUES(?)",(i,))
+                    db.execute("DELETE FROM raw_channels WHERE id=?",(i,))
+                    count-=1
+                stack.pop();return
+            db.execute("INSERT INTO raw_channels VALUES (?,?,?)",(i,v,sig));count+=1
         elif mode=="programme" and len(stack)==2:
             i=attr.get("channel");a=ts(attr.get("start"));b=ts(attr.get("stop"))
-            if not i or b<=a or not title_seen:raise ValueError("invalid programme")
+            if b<=a or not title_seen:raise ValueError("invalid programme")
+            if not i or not i.strip() or len(i)>512:i=""
             min_start=a if min_start is None else min(min_start,a);max_stop=b if max_stop is None else max(max_stop,b)
             if a<hi and b>lo:
-                db.execute("INSERT INTO raw_rows VALUES(?,?,?,?,?)",(i,a,b,"".join(full),"".join(lite)));rows+=1
+                db.execute("INSERT INTO raw_rows VALUES(?,?,?,?,?)",(i,a,b,"".join(lite if factual_only else full),"".join(lite)));rows+=1
             mode=None
         stack.pop()
     x.StartElementHandler=start;x.EndElementHandler=end;x.CharacterDataHandler=chars
@@ -134,10 +151,18 @@ def read_source(db,path,bounds):
                 x.Parse(b,False)
             x.Parse(b"",True)
     if not count or not rows:raise ValueError("empty coverage")
-    if db.execute("SELECT 1 FROM raw_rows r LEFT JOIN raw_channels c USING(id) WHERE c.id IS NULL LIMIT 1").fetchone():raise ValueError("unknown programme channel")
+    quarantined=db.execute("SELECT COUNT(*) FROM raw_quarantine").fetchone()[0]
+    unknown_rows=db.execute("SELECT COUNT(*) FROM raw_rows r LEFT JOIN raw_channels c USING(id) WHERE c.id IS NULL").fetchone()[0]
+    # Source-level bounded quarantine, fail closed if data loss exceeds 2% or 500 records.
+    bad_channels=missing_id+duplicate_conflicting
+    if bad_channels>500 or bad_channels/max(total_channels,1)>0.02 or unknown_rows/max(rows,1)>0.02:
+        raise ValueError("channel quarantine threshold exceeded")
+    db.execute("DELETE FROM raw_rows WHERE id NOT IN (SELECT id FROM raw_channels)")
+    rows-=unknown_rows
+    if not count or not rows:raise ValueError("empty usable coverage")
     daily=db.execute("SELECT COUNT(DISTINCT id) FROM raw_rows WHERE start<? AND stop>?",(tomorrow,today)).fetchone()[0]
     if not daily:raise ValueError("no current day coverage")
-    return {"channels":count,"rows":rows,"day_channels":daily,"coverage_start":dt(min_start),"coverage_end":dt(max_stop),"decoded_bytes":raw}
+    return {"channels":count,"rows":rows,"channel_records":total_channels,"duplicate_same":duplicate_same,"duplicate_conflicting":duplicate_conflicting,"missing_id":missing_id,"quarantined_ids":quarantined,"quarantined_rows":unknown_rows,"day_channels":daily,"coverage_start":dt(min_start),"coverage_end":dt(max_stop),"decoded_bytes":raw}
 def canonical(src,raw,cfg):
     return cfg.get("approved",{}).get(src["name"]+":"+raw,raw if src.get("base") else src.get("id_namespace",src["name"])+":"+raw)
 def merge_source(db,src,cfg):
@@ -178,7 +203,7 @@ def output(db,path,period,kind,variant,bounds,cfg,max_gz):
         put('<?xml version="1.0" encoding="UTF-8"?><tv>')
         for i,name in db.execute("SELECT id,name FROM channels ORDER BY id"):
             put("<channel id="+quoteattr(i)+"><display-name>"+escape(name)+"</display-name>")
-            logo=cfg.get("logo_links",{}).get(i,{}).get(kind)
+            logo=None if cfg.get("factual_only") else cfg.get("logo_links",{}).get(i,{}).get(kind)
             if logo:
                 if urlsplit(logo).scheme!="https":raise ValueError("logo URL must be HTTPS")
                 put("<icon src="+quoteattr(logo)+"/>")
@@ -196,7 +221,7 @@ def _main(cfg,out,day,max_gz=MAX_GZ):
     cache=out/"private-cache";cache.mkdir(exist_ok=True)
     stage=Path(tempfile.mkdtemp(prefix="generation-",dir=out))
     db=setup(stage/"private.sqlite")
-    report={"date":day,"window":[dt(bounds[0]),dt(bounds[3])],"sources":[],"sizes":{},"rejected":0}
+    report={"private_factual_audit":bool(cfg.get("factual_only")),"date":day,"window":[dt(bounds[0]),dt(bounds[3])],"sources":[],"sizes":{},"rejected":0}
     previous=None;oldreport={}
     try:
         pointer=out/"current.json"
@@ -208,7 +233,8 @@ def _main(cfg,out,day,max_gz=MAX_GZ):
         for s in cfg["sources"]:
             if not re.fullmatch(r"[a-z0-9_-]+",s["name"]):raise ValueError("invalid source name")
             if s["name"] in ("epgpw","epg-pw") or "epg.pw" in s.get("url","").lower():raise ValueError("EPG.PW is excluded")
-            if s.get("permission") not in ("synthetic","authorized") or (s.get("permission")=="authorized" and not s.get("rights_note")):raise ValueError("explicit authorization required")
+            if s.get("permission") not in ("synthetic","authorized","private_audit") or (s.get("permission")!="synthetic" and not s.get("rights_note")):raise ValueError("explicit authorization required")
+            if s.get("permission")=="private_audit" and not cfg.get("factual_only"):raise ValueError("private audit requires factual-only mode")
             families.setdefault(s["family"],[]).append(s)
         active=set()
         for family,members in families.items():
@@ -222,7 +248,7 @@ def _main(cfg,out,day,max_gz=MAX_GZ):
                         prior=json.loads(meta.read_text()) if meta.exists() else {}
                         if attempt=="fresh":
                             fd,tmp0=tempfile.mkstemp(dir=cache);os.close(fd);tmp=Path(tmp0)
-                            size=fetch(src,tmp,cfg);sha=digest(tmp);stats=read_source(db,tmp,bounds)
+                            size=fetch(src,tmp,cfg);sha=digest(tmp);stats=read_source(db,tmp,bounds,cfg.get("factual_only",False))
                             if prior and stats["channels"]<0.8*prior["stats"]["channels"]:raise ValueError("channel coverage dropped by >20%")
                             if prior and stats["day_channels"]<0.8*prior["stats"]["day_channels"]:raise ValueError("day coverage dropped by >20%")
                             saved=cache/(n+"-"+sha+".input")
@@ -236,7 +262,7 @@ def _main(cfg,out,day,max_gz=MAX_GZ):
                             if not re.fullmatch(r"[a-f0-9]{64}",sha):raise ValueError("invalid checksum")
                             saved=cache/(n+"-"+sha+".input")
                             if digest(saved)!=sha:raise ValueError("cache checksum mismatch")
-                            stats=read_source(db,saved,bounds)
+                            stats=read_source(db,saved,bounds,cfg.get("factual_only",False))
                         db.commit()
                         chosen=(src,stats,prior,attempt);break
                     except (OSError,ValueError,expat.ExpatError,sqlite3.IntegrityError) as e:
@@ -262,7 +288,7 @@ def _main(cfg,out,day,max_gz=MAX_GZ):
         (stage/"aliases.json").write_text(json.dumps(aliases,ensure_ascii=False,sort_keys=True))
         # Optional dedup of explicitly supplied local PNG bytes. Never fetch logo author images.
         logo_dir=stage/"logos";logo_dir.mkdir()
-        for i,kinds in cfg.get("local_logos",{}).items():
+        for i,kinds in ({} if cfg.get("factual_only") else cfg.get("local_logos",{})).items():
             for kind,p in kinds.items():
                 p=Path(p)
                 if p.stat().st_size>8*M:raise ValueError("logo cap")
@@ -273,11 +299,11 @@ def _main(cfg,out,day,max_gz=MAX_GZ):
                 cfg.setdefault("logo_links",{}).setdefault(i,{})[kind]=cfg["logo_base"].rstrip("/")+"/"+h+".png"
         for period in ("day","week"):
             for kind in ("square","rect"):
-                for v in ("standard","lite"):
+                for v in (("lite",) if cfg.get("factual_only") else ("standard","lite")):
                     key=f"{period}-{kind}"+("-lite" if v=="lite" else "")+".xml.gz"
                     report["sizes"][key]=output(db,stage/key,period,kind,v,bounds,cfg,max_gz)
         # Private DB retains only merged schedule, not redundant source scratch.
-        db.execute("DELETE FROM raw_channels");db.execute("DELETE FROM raw_rows");db.commit();db.execute("VACUUM")
+        db.execute("DELETE FROM raw_channels");db.execute("DELETE FROM raw_rows");db.execute("DELETE FROM raw_quarantine");db.commit();db.execute("VACUUM")
         db.close()
         report["generated_at"]=datetime.now(TZ).isoformat()
         (stage/"report.json").write_text(json.dumps(report,indent=2,ensure_ascii=False,sort_keys=True))
