@@ -1,0 +1,23 @@
+# Deliberately disabled. Enable only after source rights and hosting are verified.
+name: Televa daily (authorized sources only)
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '15 6 * * *' # 09:15 Europe/Moscow
+permissions:
+  contents: read
+concurrency:
+  group: televa-epg-daily
+  cancel-in-progress: false
+jobs:
+  merge:
+    if: ${{ false }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v
+      - run: python pipeline.py local-config.json private-output
+      # Never upload private-output or source caches. Publish only explicitly licensed output.
