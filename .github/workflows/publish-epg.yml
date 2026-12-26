@@ -1,5 +1,7 @@
 name: Publish validated Televa EPG
 on:
+  schedule:
+    - cron: '15 6 * * *'
   workflow_dispatch:
     inputs:
       confirm_publication:
@@ -14,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.repository == 'jeronimo701/Televa-EPG' && github.ref == 'refs/heads/main' && inputs.confirm_publication == true
+    if: github.repository == 'jeronimo701/Televa-EPG' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.confirm_publication == true)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
