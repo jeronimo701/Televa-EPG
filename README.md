@@ -46,3 +46,20 @@ python pipeline.py local-config.json private-output --day YYYY-MM-DD
 План: один ежедневный запуск с ориентиром 09:15 по московскому времени. В рабочем режиме статистика будет выводиться из последней успешной публикации: дата, покрытие каналов, состояние источников, вес всех восьми файлов и ссылки. При ошибке прежний рабочий результат сохраняется.
 
 [Архитектура и ограничения](ARCHITECTURE.md) · [Проверки](test-results.txt)
+
+<!-- televa-epg-status:start -->
+## Последняя проверенная телепрограмма
+Дата сетки: **2026-12-26** · сформировано 2026-12-26T15:31:26.742399+00:00 UTC · источников расписания: **3**.
+[Состав и SHA-256](https://github.com/jeronimo701/Televa-EPG/releases/download/epg-20261226T153126Z-51968160594/manifest.json) · [Сопоставления ID](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/aliases.json).
+
+| Период | Логотипы | Full | Lite |
+|---|---|---:|---:|
+| Сегодня | Прямоугольные | [5.18 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/day-rect.xml.gz) | [1.13 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/day-rect-lite.xml.gz) |
+| Сегодня | Квадратные | [5.18 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/day-square.xml.gz) | [1.13 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/day-square-lite.xml.gz) |
+| 7 дней назад + сегодня + 7 вперёд | Прямоугольные | [46.50 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/week-rect.xml.gz) | [9.45 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/week-rect-lite.xml.gz) |
+| 7 дней назад + сегодня + 7 вперёд | Квадратные | [46.50 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/week-square.xml.gz) | [9.45 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/week-square-lite.xml.gz) |
+
+Логотипы: ссылки источников, не копии изображений. Проверка HEAD выборочная (24 URL); verified 2, source-declared 6590, missing 0. Различные пары: 3148, одинаковый fallback: 148.
+
+[Неизменяемая генерация epg-20261226T153126Z-51968160594](https://github.com/jeronimo701/Televa-EPG/releases/tag/epg-20261226T153126Z-51968160594). При сбое обновления последняя успешная генерация сохраняется.
+<!-- televa-epg-status:end -->
