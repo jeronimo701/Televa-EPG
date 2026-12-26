@@ -171,7 +171,7 @@ def _run(cfg,out=None,cap_gz=MAX_GZ):
     if not sources or not sources[0].get("base") or sum(bool(s.get("base")) for s in sources)!=1:raise ValueError("one primary required")
     if len(requests)>20000:raise ValueError("playlist scope cap")
     if out and any(s.get("permission") not in ("synthetic","authorized") or (s["permission"]=="authorized" and not s.get("rights_note")) for s in sources+cfg.get("logo_sources",[])):raise ValueError("private audit cannot emit Full files")
-    if out and cfg.get("logo_mode","verified_only")!="verified_only":raise ValueError("only verified logo links in exported files")
+    if out and cfg.get("logo_mode","verified_only")!="verified_only" and not (cfg.get("allow_source_declared_links") is True and cfg.get("logo_mode")=="source_declared"):raise ValueError("only verified or explicitly authorized source-declared logo links in exported files")
     primary={};channels={};aliases=C.defaultdict(set);logos=C.defaultdict(list);icons={};source_map={};request_map=C.defaultdict(set);ambiguous=set();report={"sources":[],"sizes":{}};fam=set()
     with tempfile.TemporaryDirectory(prefix="televa-scoped-") as d:
         db=setup(Path(d)/"scope.sqlite");prepare(db)
@@ -260,6 +260,15 @@ def _run(cfg,out=None,cap_gz=MAX_GZ):
                     if url:icons.setdefault(c,{})[kind]=url
                     status[state]+=1
             report["icon_links"]={"channels":len(icons),"shape_pairs_same":sum(v.get("square")==v.get("rect") for v in icons.values()),"shape_pairs_distinct":sum(bool(v.get("square") and v.get("rect") and v["square"]!=v["rect"]) for v in icons.values()),"status":dict(status)}
+            if out and cfg.get("public_sanitize_links"):
+                from release_publication import sanitize_full
+                removed=0
+                cursor=db.execute("SELECT rowid,full FROM rows WHERE instr(full,'<icon') OR instr(full,'<url') ORDER BY rowid")
+                while batch:=cursor.fetchmany(500):
+                    for rowid,body in batch:
+                        cleaned,n=sanitize_full(body)
+                        if n:db.execute("UPDATE rows SET full=? WHERE rowid=?",(cleaned,rowid));removed+=n
+                db.commit();report["unsafe_programme_links_removed"]=removed
             stage=None
             if out:out.mkdir(parents=True,exist_ok=True);stage=Path(tempfile.mkdtemp(prefix="generation-",dir=out))
             try:

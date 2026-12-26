@@ -44,7 +44,7 @@ def fetch(tmp,n,url,cap):
     print(n,json.dumps(result,ensure_ascii=False),flush=True)
     return n,p,result
 
-def main():
+def main(release_output=None):
     start=time.monotonic()
     report={"started_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),"mode":"real count-only; square metadata only; HEAD sample; no XML or logo output", "fetches":{},"timings":{}}
     def save():Path("control-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
@@ -88,14 +88,32 @@ def main():
                         elapsed=sec(m);report["timings"].setdefault(cat+"_seconds",[]).append(elapsed);print(fn,elapsed,flush=True);save()
                 return inner
             setattr(scoped,name,wrap(getattr(scoped,name),category,name))
+        if release_output is not None:
+            if len(src)!=3 or not all(report["request_counts"].values()) or not square:
+                report["blocker"]="incomplete publication input set";return 3
+            for source in src+square:
+                source["permission"]="authorized"
+                source["rights_note"]="Owner confirmed provider permission for public merged XMLTV including descriptions and source logo URLs."
+            cfg["allow_source_declared_links"]=True
+            cfg["public_sanitize_links"]=True
         t=time.monotonic()
         try:
-            result=scoped.run(cfg);result.pop("sidecar",None);report["result"]=result
+            result=scoped.run(cfg,release_output);result.pop("sidecar",None);report["result"]=result
             report["complete_input_set"]=len(src)==3 and all(report["request_counts"].values())
             report["square_metadata_available"]=bool(square)
+            if release_output is not None and result["all_variants_within_caps"]:
+                import release_publication
+                release_publication.prepare(release_output,cfg["day"],report)
             return 0 if result["all_variants_within_caps"] and report["complete_input_set"] and square else 3
         finally:report["timings"]["build_seconds"]=sec(t)
     except Exception as e:
         report["blocker"]=type(e).__name__+" (record details suppressed)";return 4
     finally:report["timings"]["total_seconds"]=sec(start);save()
-if __name__=="__main__":raise SystemExit(main())
+if __name__=="__main__":
+    import argparse
+    ap=argparse.ArgumentParser()
+    ap.add_argument("--release-output",type=Path)
+    ap.add_argument("--confirmed-publication-rights",action="store_true")
+    a=ap.parse_args()
+    if (a.release_output is not None)!=a.confirmed_publication_rights:ap.error("publication output requires explicit source-rights confirmation")
+    raise SystemExit(main(a.release_output))
