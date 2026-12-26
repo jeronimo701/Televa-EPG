@@ -1,0 +1,57 @@
+test_cli (test_merge.T.test_cli) ... ok
+test_bounded_invalid_programmes (test_pipeline.T.test_bounded_invalid_programmes) ... ok
+test_entity_rejected (test_pipeline.T.test_entity_rejected) ... ok
+test_production_pipeline (test_pipeline.T.test_production_pipeline) ... ok
+test_quarantine_and_factual (test_pipeline.T.test_quarantine_and_factual) ... ok
+test_geo_alias_conflict (test_scoped.T.test_geo_alias_conflict) ... ok
+test_logo (test_scoped.T.test_logo) ... ok
+test_normal (test_scoped.T.test_normal) ... ok
+test_scoped (test_scoped.T.test_scoped) ... ok
+test_separate_shape_input (test_scoped.T.test_separate_shape_input) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.324s
+
+OK
+{
+  "day-square.xml.gz": {
+    "xml": 1185,
+    "gzip": 366,
+    "target_exceeded": false
+  },
+  "day-square-lite.xml.gz": {
+    "xml": 799,
+    "gzip": 319,
+    "target_exceeded": false
+  },
+  "day-rect.xml.gz": {
+    "xml": 1185,
+    "gzip": 366,
+    "target_exceeded": false
+  },
+  "day-rect-lite.xml.gz": {
+    "xml": 799,
+    "gzip": 319,
+    "target_exceeded": false
+  },
+  "week-square.xml.gz": {
+    "xml": 1398,
+    "gzip": 386,
+    "target_exceeded": false
+  },
+  "week-square-lite.xml.gz": {
+    "xml": 913,
+    "gzip": 335,
+    "target_exceeded": false
+  },
+  "week-rect.xml.gz": {
+    "xml": 1398,
+    "gzip": 386,
+    "target_exceeded": false
+  },
+  "week-rect-lite.xml.gz": {
+    "xml": 913,
+    "gzip": 335,
+    "target_exceeded": false
+  }
+}

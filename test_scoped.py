@@ -44,4 +44,27 @@ class T(unittest.TestCase):
       self.assertEqual((out/"current.json").read_bytes(),cur)
       cfg["sources"][0]["permission"]="private_audit"
       with self.assertRaises(ValueError):run(cfg,out)
+ def test_separate_shape_input(self):
+    with tempfile.TemporaryDirectory() as d:
+      p=Path(d); t=time.time()
+      def write(n,records,rows):
+        tv=E.Element("tv")
+        for i,name,url in records:
+          c=E.SubElement(tv,"channel",id=i);E.SubElement(c,"display-name").text=name
+          E.SubElement(c,"icon",src=url)
+        for i,title in rows:
+          e=E.SubElement(tv,"programme",channel=i,start="20261225090000 +0300",stop="20261225100000 +0300");E.SubElement(e,"title").text=title
+        f=p/n;f.write_bytes(gzip.compress(E.tostring(tv)));return f
+      host="https://example.invalid/"
+      base=write("rect.gz",[("a","НТВ Амур",host+"a-r.png"),("b","НТВ Краснодар",host+"b-r.png"),("c","НТВ +2",host+"c-r.png")],[("a","original")])
+      square=write("square.gz",[("a","НТВ Амур HD",host+"a-s.png"),("b","НТВ Северодвинск",host+"b-s.png"),("c","НТВ +2",host+"c-s.png"),("c","НТВ +4",host+"wrong.png"),("other","Unrequested",host+"other.png")],[("a","NEVER MERGE"),("other","NEVER IMPORT")])
+      cfg={"day":"2026-12-25","sources":[{"name":"base","base":True,"path":str(base),"permission":"synthetic","icon_hosts":["example.invalid"],"icon_shape":"rect"}],"logo_sources":[{"name":"square-only","path":str(square),"permission":"synthetic","icon_hosts":["example.invalid"],"icon_shape":"square"}],"requests":[],"logo_cache":{host+n:{"status":"ok","checked_at":t} for n in ("a-r.png","a-s.png","b-r.png","c-r.png")}}
+      out=p/"out";r=run(cfg,out);self.assertEqual(r["primary_kept"],1);self.assertEqual(r["channels"],3);self.assertEqual(r["logo_sources"][0]["accepted_icon_ids"],1);self.assertEqual(r["logo_sources"][0]["duplicate_conflict_ids"],1);self.assertEqual(r["logo_sources"][0]["identity_mismatch_ids"],2);self.assertEqual(r["icon_links"]["shape_pairs_distinct"],1);self.assertEqual(r["icon_links"]["shape_pairs_same"],2)
+      g=out/json.loads((out/"current.json").read_bytes())["generation"]
+      sq=E.fromstring(gzip.decompress((g/"day-square.xml.gz").read_bytes()));rc=E.fromstring(gzip.decompress((g/"day-rect.xml.gz").read_bytes()))
+      self.assertEqual(sq.find("channel[@id='a']/icon").get("src"),host+"a-s.png");self.assertEqual(rc.find("channel[@id='a']/icon").get("src"),host+"a-r.png")
+      self.assertEqual(sq.find("channel[@id='b']/icon").get("src"),host+"b-r.png")
+      self.assertEqual([x.find("title").text for x in sq.findall("programme")],["original"])
+      cfg["logo_sources"][0]["permission"]="private_audit"
+      with self.assertRaises(ValueError):run(cfg,out)
 if __name__=="__main__":unittest.main()

@@ -32,10 +32,9 @@ def select_logo(candidates,kind,cache,mode,now=None):
     ranked=sorted(candidates,key=lambda x:(x[1]!=kind,x[0]))
     for priority,shape,url in ranked:
         c=cache.get(url,{})
-        if c.get("status")=="ok" and c.get("checked_at",0)>now-86400:return url,"verified"
-    if mode=="source_declared":
-        for priority,shape,url in ranked:
-            if cache.get(url,{}).get("status")!="failed":return url,"source_declared"
+        fresh=c.get("checked_at",0)>now-86400
+        if c.get("status")=="ok" and fresh:return url,"verified"
+        if mode=="source_declared" and c.get("status")!="failed":return url,"source_declared"
     return None,"missing"
 def probe_logos(urls,cache,hosts,limit=24):
     """Optional HEAD-only availability metadata; no body download, no redirects, max 2 workers."""
@@ -58,36 +57,46 @@ def probe_logos(urls,cache,hosts,limit=24):
     return cache
 @lru_cache(maxsize=16384)
 def fmt(t):return datetime.fromtimestamp(t,TZ).strftime("%Y%m%d%H%M%S %z")
-def channel_meta(path,valid,allowed):
+def channel_meta(path,valid,allowed,strict_base=None):
     """Second bounded Expat pass collects channel display-name aliases and declared icon URLs only."""
     stack=[];identifier=None;capturing=False;buf=[];names=C.defaultdict(list);icons={};hosts=C.Counter()
+    first_name=None;first_icon=None;seen={};conflicts=set();identity_fail=set();records=0
     x=expat.ParserCreate()
     def dtd(n,s,p,i):
         if n!="tv" or i or p or s not in ("xmltv.dtd","http://xmltv.org/dtd/xmltv.dtd","https://xmltv.org/dtd/xmltv.dtd","https://epgx.net/xmltv.dtd","http://epg.it999.ru/xmltv.dtd"):raise ValueError("DTD rejected")
     def deny(*a):raise ValueError("entity forbidden")
     x.StartDoctypeDeclHandler=dtd;x.EntityDeclHandler=deny;x.ExternalEntityRefHandler=deny;x.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
     def start(tag,a):
-        nonlocal identifier,capturing,buf
+        nonlocal identifier,capturing,buf,first_name,first_icon,records
         stack.append(tag)
         if len(stack)>48 or len(a)>64:raise ValueError("XML metadata bounds")
-        if stack==["tv","channel"]:identifier=a.get("id")
+        if stack==["tv","channel"]:
+            identifier=a.get("id");first_name=None;first_icon=None;records+=1
         if stack==["tv","channel","display-name"] and identifier in valid:capturing=True;buf=[]
         if stack==["tv","channel","icon"] and identifier in valid:
             url=a.get("src","");v=safe_icon(url,allowed)
             try:hosts[(urlsplit(url).scheme,urlsplit(url).hostname or "")]+=1
             except ValueError:pass
             if v and identifier not in icons:icons[identifier]=v
+            if first_icon is None and v:first_icon=v
     def chars(s):
         if capturing:
             if sum(len(v) for v in buf)+len(s)>4096:raise ValueError("display name cap")
             buf.append(s)
     def end(tag):
-        nonlocal identifier,capturing
+        nonlocal identifier,capturing,first_name
         if stack==["tv","channel","display-name"] and capturing:
             n="".join(buf).strip()
+            if first_name is None:first_name=n
             if n and n not in names[identifier] and len(names[identifier])<32:names[identifier].append(n)
             capturing=False
-        if stack==["tv","channel"]:identifier=None
+        if stack==["tv","channel"]:
+            if strict_base is not None and identifier in valid:
+                sig=(normal(first_name),first_icon)
+                if sig[0]!=normal(strict_base[identifier]):identity_fail.add(identifier)
+                if identifier in seen and seen[identifier]!=sig:conflicts.add(identifier)
+                else:seen[identifier]=sig
+            identifier=None
         stack.pop()
     x.StartElementHandler=start;x.EndElementHandler=end;x.CharacterDataHandler=chars;total=0
     with path.open("rb") as f:
@@ -98,7 +107,11 @@ def channel_meta(path,valid,allowed):
                 if total>MAX_XML:raise ValueError("metadata XML cap")
                 x.Parse(data,False)
             x.Parse(b"",True)
-    return names,icons,{scheme+"://"+host:n for (scheme,host),n in hosts.items()}
+    histogram={scheme+"://"+host:n for (scheme,host),n in hosts.items()}
+    if strict_base is not None:
+        for i in conflicts|identity_fail:icons.pop(i,None)
+        return names,icons,histogram,{"records":records,"known_ids":len(seen),"identity_mismatch_ids":len(identity_fail),"duplicate_conflict_ids":len(conflicts),"accepted_icon_ids":len(icons),"decoded_bytes":total}
+    return names,icons,histogram
 def match_requests(raw,meta,requests):
     idx=C.defaultdict(set);alias_idx=C.defaultdict(set)
     for i,n in raw.items():
@@ -157,9 +170,9 @@ def _run(cfg,out=None,cap_gz=MAX_GZ):
     sources=cfg["sources"];requests=cfg["requests"];bounds=day_bounds(cfg["day"])
     if not sources or not sources[0].get("base") or sum(bool(s.get("base")) for s in sources)!=1:raise ValueError("one primary required")
     if len(requests)>20000:raise ValueError("playlist scope cap")
-    if out and any(s.get("permission") not in ("synthetic","authorized") or (s["permission"]=="authorized" and not s.get("rights_note")) for s in sources):raise ValueError("private audit cannot emit Full files")
+    if out and any(s.get("permission") not in ("synthetic","authorized") or (s["permission"]=="authorized" and not s.get("rights_note")) for s in sources+cfg.get("logo_sources",[])):raise ValueError("private audit cannot emit Full files")
     if out and cfg.get("logo_mode","verified_only")!="verified_only":raise ValueError("only verified logo links in exported files")
-    channels={};aliases=C.defaultdict(set);logos=C.defaultdict(list);icons={};source_map={};request_map=C.defaultdict(set);ambiguous=set();report={"sources":[],"sizes":{}};fam=set()
+    primary={};channels={};aliases=C.defaultdict(set);logos=C.defaultdict(list);icons={};source_map={};request_map=C.defaultdict(set);ambiguous=set();report={"sources":[],"sizes":{}};fam=set()
     with tempfile.TemporaryDirectory(prefix="televa-scoped-") as d:
         db=setup(Path(d)/"scope.sqlite");prepare(db)
         try:
@@ -175,7 +188,7 @@ def _run(cfg,out=None,cap_gz=MAX_GZ):
                         v=(priority,src.get("icon_shape","unknown"),ico[i])
                         if v not in logos[c]:logos[c].append(v)
                 if src.get("base"):
-                    channels.update(raw)
+                    primary.update(raw);channels.update(raw)
                     for i,v in raw.items():
                         aliases[i].update([v]+meta.get(i,[]));source_map[n+":"+i]=i;add_logo(i,i)
                         for j in match.get(i,set()):request_map[j].add(i)
@@ -207,6 +220,13 @@ def _run(cfg,out=None,cap_gz=MAX_GZ):
                     for j in js:request_map[j].add(c)
                 counts,excluded,overlap=insert_gaps(db,n,selected)
                 report["sources"].append({"name":n,**st,"selected_channels":len(selected),"matched_existing":len(mapped),"new_channels":len(new),"new_rows":sum(counts[i] for i in new),"gap_rows":sum(v for i,v in counts.items() if i not in new),"excluded_unrequested_rows":excluded,"excluded_overlap_rows":overlap,"ambiguous_requested_channels":amb_count,"icon_hosts":hosts})
+            report["logo_sources"]=[]
+            for src in cfg.get("logo_sources",[]):
+                if src.get("icon_shape") not in ("square","rect"):raise ValueError("logo-only input shape required")
+                t=time.monotonic()
+                _,ico,hosts,st=channel_meta(Path(src["path"]),set(primary),set(src.get("icon_hosts",[])),strict_base=primary)
+                for i,url in ico.items():logos[i].append((0,src["icon_shape"],url))
+                report["logo_sources"].append({"name":src["name"],"shape":src["icon_shape"],"icon_hosts":hosts,**st,"parse_seconds":round(time.monotonic()-t,3)})
             report["channels"]=len(channels);report["channels_with_rows"]=db.execute("SELECT COUNT(DISTINCT id) FROM rows").fetchone()[0]
             report["primary_kept"]=report["sources"][0]["primary_rows_kept"]
             report["requests"]={"entries":len(requests),"unique_resolved":sum(len(v)==1 for v in request_map.values()),"conflict":sum(len(v)>1 for v in request_map.values()),"ambiguous_unresolved":len(ambiguous-set(request_map)),"unmatched":len(requests)-len(set(request_map)|ambiguous)}
@@ -215,13 +235,31 @@ def _run(cfg,out=None,cap_gz=MAX_GZ):
                 if len(vs)==1 and requests[j].get("id"):ids[requests[j]["id"]]|=vs
             sidecar={"source_ids":source_map,"playlist_ids":{k:next(iter(v)) for k,v in ids.items() if len(v)==1}}
             report["alias_counts"]={"source_ids":len(source_map),"playlist_ids":len(sidecar["playlist_ids"]),"playlist_conflicts":sum(len(v)>1 for v in ids.values())}
-            status=C.Counter();cache=cfg.get("logo_cache",{})
+            status=C.Counter();cache=dict(cfg.get("logo_cache",{}))
+            if cfg.get("probe_logo_sample"):
+                groups=C.defaultdict(list)
+                for c,choices in sorted(logos.items()):
+                    for priority,shape,url in choices:groups[(priority,shape)].append(url)
+                sample=[];sample_groups={}
+                for k,urls in sorted(groups.items()):
+                    uniques=sorted(set(urls));limit=min(len(uniques),max(1,24//max(1,len(groups))))
+                    chosen=[uniques[i*len(uniques)//limit] for i in range(limit)]
+                    sample.extend(chosen);sample_groups[k]=chosen
+                sample=list(dict.fromkeys(sample))[:24];t=time.monotonic()
+                hosts={urlsplit(u).hostname for u in sample}
+                probe_logos(sample,cache,hosts,limit=24)
+                probes={}
+                for k,us in sample_groups.items():
+                    selected=[u for u in us if u in sample]
+                    probes[str(k[0])+":"+k[1]]=dict(C.Counter(cache.get(u,{}).get("status","unknown") for u in selected))
+                report["logo_head_sample"]={"count":len(sample),"seconds":round(time.monotonic()-t,3),"by_priority_shape":probes}
+
             for c,choices in logos.items():
                 for kind in ("square","rect"):
                     url,state=select_logo(choices,kind,cache,cfg.get("logo_mode","verified_only"))
                     if url:icons.setdefault(c,{})[kind]=url
                     status[state]+=1
-            report["icon_links"]={"channels":len(icons),"shape_pairs_same":sum(v.get("square")==v.get("rect") for v in icons.values()),"status":dict(status)}
+            report["icon_links"]={"channels":len(icons),"shape_pairs_same":sum(v.get("square")==v.get("rect") for v in icons.values()),"shape_pairs_distinct":sum(bool(v.get("square") and v.get("rect") and v["square"]!=v["rect"]) for v in icons.values()),"status":dict(status)}
             stage=None
             if out:out.mkdir(parents=True,exist_ok=True);stage=Path(tempfile.mkdtemp(prefix="generation-",dir=out))
             try:

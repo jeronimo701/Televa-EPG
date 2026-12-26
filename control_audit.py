@@ -1,78 +1,101 @@
-import os, re, json, time, subprocess, tempfile, pathlib, concurrent.futures, hashlib, datetime, sys, shutil
+"""Manual aggregate-only GitHub control. No EPG payloads or logo bytes are retained or uploaded."""
+import concurrent.futures as cf, datetime, hashlib, json, re, subprocess, tempfile, time
+from pathlib import Path
 import scoped
-P=pathlib.Path
-start=time.monotonic()
-report={"started_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),"mode":"manual count-only diagnostic, no XML outputs or programme records in report","fetches":{},"timings":{}}
-def checkpoint(): P("control-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
-def elapsed(t):return round(time.monotonic()-t,3)
-with tempfile.TemporaryDirectory(prefix="televa-1800-") as tmp:
-    tmp=P(tmp)
-    def fetch(n,url,cap):
-        t=time.monotonic();p=tmp/(n+".input")
-        try:
-            r=subprocess.run(["curl","-sS","--proto",("=http" if url=="http://cdn.epg.one/epg2.xml.gz" else "=https"),"--connect-timeout","15","--max-time","120","--max-filesize",str(cap),"--retry","0","--header","Accept-Encoding: identity","--user-agent","Televa-EPG private schedule audit","--output",str(p),"--write-out","%{http_code} %{size_download} %{time_total} %{redirect_url}",url],capture_output=True,text=True,timeout=125)
-            parts=r.stdout.split()
-            status=int(parts[0]) if parts and parts[0].isdigit() else 0
-            result={"seconds":elapsed(t),"status":status,"curl_exit":r.returncode,"bytes":p.stat().st_size if p.exists() else 0}
-            if status in (301,302,303,307,308) and len(parts)>3:result["redirect"]="allowed official redirect" if parts[3]=="http://cdn.epg.one/epg2.xml.gz" else "not allowed"
-            if r.returncode or status!=200:
-                result["error"]="curl request failed"
-                p.unlink(missing_ok=True)
-            else:result["sha256"]=hashlib.sha256(p.read_bytes()).hexdigest()
-        except Exception as e:
-            result={"seconds":elapsed(t),"status":0,"error":type(e).__name__};p.unlink(missing_ok=True)
-        print(n,json.dumps(result),flush=True)
-        return n,p,result
-    jobs=[("EPG.One","https://cdn.epg.one/epg2.xml.gz",64<<20),("EPGX","https://epgx.net/epg.xml.gz",64<<20),("AnZo","https://veranzo.ru/other/epg.xml.gz",64<<20),("Jeronimo","https://raw.githubusercontent.com/jeronimo701/tv-channels-list/main/channels.m3u",4<<20),("Briaks01","https://raw.githubusercontent.com/Briaks01/tv-channels-list/main/channels.m3u",4<<20),("Loganet-M3U","https://raw.githubusercontent.com/loganettv/playlists/main/all.m3u",4<<20)]
-    t=time.monotonic();paths={}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-        futures={ex.submit(fetch,*j) for j in jobs}
-        for f in concurrent.futures.as_completed(futures):
-            n,p,result=f.result();paths[n]=p;report["fetches"][n]=result;checkpoint()
-        if report["fetches"]["EPG.One"].get("redirect")=="allowed official redirect":
-            n,p,result=ex.submit(fetch,"EPG.One-HTTP","http://cdn.epg.one/epg2.xml.gz",64<<20).result();report["fetches"][n]=result;paths["EPG.One"]=p;checkpoint()
-        if report["fetches"]["EPGX"]["status"] not in (200,429) or (report["fetches"]["EPGX"]["status"]==200 and not paths["EPGX"].exists()):
-            n,p,result=ex.submit(fetch,"Loganet-fallback","https://doas.top/epg.xml.gz",64<<20).result();paths[n]=p;report["fetches"][n]=result;checkpoint()
-    report["timings"]["parallel_fetch_seconds"]=elapsed(t);checkpoint()
-    print("fetch phase",report["timings"],flush=True)
-    if not paths["EPG.One"].exists():
-        report["blocker"]="Primary full EPG.One unavailable; no substitute or synthetic result; previous generation unchanged"
-        report["timings"]["total_seconds"]=elapsed(start);checkpoint();sys.exit(2)
-    def meta(n):
-        p=paths[n]
-        if not p.exists():return []
-        req=[]
-        with p.open(encoding="utf-8-sig",errors="replace") as f:
-            for line in f:
-                if not line.startswith("#EXTINF:"):continue
-                attrs=dict(re.findall(r'([\w-]+)="([^"]*)"',line))
-                display=line.rstrip().rsplit(",",1)[-1]
-                req.append({"id":attrs.get("tvg-id",""),"name":attrs.get("tvg-name",""),"display":display,"playlist":n})
-        p.unlink()
-        return req
-    requests=[r for n in ("Jeronimo","Briaks01","Loganet-M3U") for r in meta(n)]
-    report["request_counts"]={n:sum(r["playlist"]==n for r in requests) for n in ("Jeronimo","Briaks01","Loganet-M3U")}
-    src=[]
-    for n,base,family,hosts,shape in [("EPG.One",True,"base",["epg.one","cdn.epg.one","ru.epg.one","epg.it999.ru","it999.ru"],"rect"),("EPGX",False,"epgx-family",["abc.doas.top"],"unknown"),("Loganet-fallback",False,"epgx-family",["abc.doas.top"],"unknown"),("AnZo",False,"anzo",["veranzo.ru"],"unknown")]:
-        if n in paths and paths[n].exists():src.append({"name":n,"base":base,"family":family,"path":str(paths[n]),"permission":"private_audit","icon_hosts":hosts,"icon_shape":shape})
-    cfg={"sources":src,"requests":requests,"day":datetime.datetime.now(scoped.TZ).date().isoformat(),"logo_mode":"source_declared"}
-    for fn,category in [("read_source","parse"),("channel_meta","metadata_parse"),("insert_primary","merge"),("insert_gaps","merge"),("match_requests","match"),("measure","compress_validate")]:
-        def wrap(old,cat,fn):
-            def inner(*args,**kwargs):
-                t=time.monotonic()
-                try:return old(*args,**kwargs)
-                finally:
-                    duration=elapsed(t)
-                    report["timings"].setdefault(cat+"_seconds",[]).append(duration)
-                    print(fn,duration,flush=True);checkpoint()
-            return inner
-        setattr(scoped,fn,wrap(getattr(scoped,fn),category,fn))
-    t=time.monotonic()
+
+ARCHIVE_CAP=64*1024**2
+M3U_CAP=4*1024**2
+OFFICIAL={
+ "EPG.One":("https://cdn.epg.one/epg2.xml.gz","http://cdn.epg.one/epg2.xml.gz"),
+ "EPG.One-square":("https://cdn.epg.one/epg.xml.gz","http://cdn.epg.one/epg.xml.gz")
+}
+JOBS=[
+ ("EPG.One","https://cdn.epg.one/epg2.xml.gz",ARCHIVE_CAP),
+ ("EPG.One-square","https://epg.one/epg.xml.gz",ARCHIVE_CAP),
+ ("EPGX","https://epgx.net/epg.xml.gz",ARCHIVE_CAP),
+ ("AnZo","https://veranzo.ru/other/epg.xml.gz",ARCHIVE_CAP),
+ ("Jeronimo","https://raw.githubusercontent.com/jeronimo701/tv-channels-list/main/channels.m3u",M3U_CAP),
+ ("Briaks01","https://raw.githubusercontent.com/Briaks01/tv-channels-list/main/channels.m3u",M3U_CAP),
+ ("Loganet-M3U","https://raw.githubusercontent.com/loganettv/playlists/main/all.m3u",M3U_CAP)]
+BASE_ICON_HOSTS=["epg.one","cdn.epg.one","ru.epg.one","epg.it999.ru","it999.ru"]
+def sec(t):return round(time.monotonic()-t,3)
+def fetch(tmp,n,url,cap):
+    t=time.monotonic();p=tmp/(n+".input")
     try:
-        result=scoped.run(cfg);result.pop("sidecar",None);report["result"]=result
-        report["complete_input_set"]=len(src)==3 and all(report["request_counts"].values())
+        proto="=http" if url in (OFFICIAL["EPG.One"][1],OFFICIAL["EPG.One-square"][1]) else "=https"
+        r=subprocess.run(["curl","-sS","--proto",proto,"--connect-timeout","15","--max-time","120","--max-filesize",str(cap),"--retry","0","--header","Accept-Encoding: identity","--user-agent","Televa-EPG private metadata control","--output",str(p),"--write-out","%{http_code} %{redirect_url}",url],capture_output=True,text=True,timeout=125)
+        parts=r.stdout.split();status=int(parts[0]) if parts and parts[0].isdigit() else 0
+        result={"seconds":sec(t),"status":status,"curl_exit":r.returncode,"bytes":p.stat().st_size if p.exists() else 0}
+        if status in (301,302,303,307,308) and len(parts)>1:
+            if parts[1] in OFFICIAL.get(n,()) and parts[1]!=url:result["redirect_target"]=parts[1]
+            else:result["redirect"]="not allowed"
+        if r.returncode or status!=200:p.unlink(missing_ok=True)
+        else:
+            if cap==ARCHIVE_CAP:
+                with p.open("rb") as f:valid=f.read(2)==b"\x1f\x8b"
+                if not valid:result["invalid"]="not gzip";p.unlink()
+            if p.exists():
+                h=hashlib.sha256()
+                with p.open("rb") as f:
+                    for b in iter(lambda:f.read(1024**2),b""):h.update(b)
+                result["sha256"]=h.hexdigest()
     except Exception as e:
-        report["blocker"]=type(e).__name__+" (details suppressed to avoid source record disclosure)"
-        sys.exit(3)
-    finally:
-        report["timings"]["build_seconds"]=elapsed(t);report["timings"]["total_seconds"]=elapsed(start);checkpoint()
+        result={"seconds":sec(t),"status":0,"error":type(e).__name__};p.unlink(missing_ok=True)
+    print(n,json.dumps(result,ensure_ascii=False),flush=True)
+    return n,p,result
+
+def main():
+    start=time.monotonic()
+    report={"started_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),"mode":"real count-only; square metadata only; HEAD sample; no XML or logo output", "fetches":{},"timings":{}}
+    def save():Path("control-report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
+    try:
+      with tempfile.TemporaryDirectory(prefix="televa-control-") as d:
+        tmp=Path(d);paths={};t=time.monotonic()
+        def record(n,p,r):paths[n]=p;report["fetches"][n]=r;save()
+        with cf.ThreadPoolExecutor(max_workers=2) as ex:
+            for future in cf.as_completed([ex.submit(fetch,tmp,*j) for j in JOBS]):record(*future.result())
+            for n in OFFICIAL:
+                target=report["fetches"][n].get("redirect_target")
+                if target:
+                    _,p,r=ex.submit(fetch,tmp,n+"-CDN",target,ARCHIVE_CAP).result();paths[n]=p;report["fetches"][n+"-CDN"]=r;save()
+            if not paths["EPGX"].exists() and report["fetches"]["EPGX"]["status"]!=429:record(*ex.submit(fetch,tmp,"Loganet-fallback","https://doas.top/epg.xml.gz",ARCHIVE_CAP).result())
+        report["timings"]["parallel_fetch_seconds"]=sec(t);save()
+        if not paths["EPG.One"].exists():report["blocker"]="primary unavailable";return 2
+        def meta(n):
+            p=paths[n];req=[]
+            if p.exists():
+                with p.open(encoding="utf-8-sig",errors="replace") as f:
+                    for line in f:
+                        if not line.startswith("#EXTINF:"):continue
+                        attrs=dict(re.findall(r'([\w-]+)="([^"]*)"',line))
+                        req.append({"id":attrs.get("tvg-id",""),"name":attrs.get("tvg-name",""),"display":line.rstrip().rsplit(",",1)[-1],"playlist":n})
+                p.unlink()
+            return req
+        req=[r for n in ("Jeronimo","Briaks01","Loganet-M3U") for r in meta(n)]
+        report["request_counts"]={n:sum(r["playlist"]==n for r in req) for n in ("Jeronimo","Briaks01","Loganet-M3U")}
+        src=[]
+        for n,base,family,hosts,shape in [("EPG.One",True,"base",BASE_ICON_HOSTS,"rect"),("EPGX",False,"epgx-family",["abc.doas.top"],"unknown"),("Loganet-fallback",False,"epgx-family",["abc.doas.top"],"unknown"),("AnZo",False,"anzo",["veranzo.ru"],"unknown")]:
+            if n in paths and paths[n].exists():src.append({"name":n,"base":base,"family":family,"path":str(paths[n]),"permission":"private_audit","icon_hosts":hosts,"icon_shape":shape})
+        square=[]
+        if paths["EPG.One-square"].exists():square=[{"name":"EPG.One-square","path":str(paths["EPG.One-square"]),"permission":"private_audit","icon_hosts":BASE_ICON_HOSTS,"icon_shape":"square"}]
+        cfg={"sources":src,"logo_sources":square,"requests":req,"day":datetime.datetime.now(scoped.TZ).date().isoformat(),"logo_mode":"source_declared","probe_logo_sample":True}
+        for name,category in [("read_source","parse"),("channel_meta","metadata_parse"),("insert_primary","merge"),("insert_gaps","merge"),("match_requests","match"),("measure","compress_validate")]:
+            def wrap(old,cat,fn):
+                def inner(*a,**kw):
+                    m=time.monotonic()
+                    try:return old(*a,**kw)
+                    finally:
+                        elapsed=sec(m);report["timings"].setdefault(cat+"_seconds",[]).append(elapsed);print(fn,elapsed,flush=True);save()
+                return inner
+            setattr(scoped,name,wrap(getattr(scoped,name),category,name))
+        t=time.monotonic()
+        try:
+            result=scoped.run(cfg);result.pop("sidecar",None);report["result"]=result
+            report["complete_input_set"]=len(src)==3 and all(report["request_counts"].values())
+            report["square_metadata_available"]=bool(square)
+            return 0 if result["all_variants_within_caps"] and report["complete_input_set"] and square else 3
+        finally:report["timings"]["build_seconds"]=sec(t)
+    except Exception as e:
+        report["blocker"]=type(e).__name__+" (record details suppressed)";return 4
+    finally:report["timings"]["total_seconds"]=sec(start);save()
+if __name__=="__main__":raise SystemExit(main())
