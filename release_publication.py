@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit,parse_qsl
 from xml.parsers import expat
 from xml.etree import ElementTree as ET
-from pipeline import day_bounds,ts,MAX_GZ,MAX_XML
+from pipeline import day_bounds,output_bounds,TZ,ts,MAX_GZ,MAX_XML
 REPO="jeronimo701/Televa-EPG"
 FILES=tuple(f"{p}-{s}{'-lite' if k=='lite' else ''}.xml.gz" for p in ("day","week") for s in ("square","rect") for k in ("full","lite"))
 EXTRA=("aliases.json","manifest.json")
@@ -41,8 +41,8 @@ def sanitize_full(body):
 def validate(path,day):
     n=path.stat().st_size
     if not 0<n<MAX_GZ:raise ValueError("gzip hard limit")
-    is_lite="-lite" in path.name;lo,d0,d1,hi=day_bounds(day);a,b=(d0,d1) if path.name.startswith("day-") else (lo,hi)
-    stack=[];ids=set();channels_with_rows=set();rows=0;raw=0;current=None;titlebuf=None;titles=[];linkbuf=None;h=hashlib.sha256();channel_icons=0;bad_links=0
+    is_lite="-lite" in path.name;a,b=output_bounds(day_bounds(day),"day" if path.name.startswith("day-") else "week")
+    stack=[];ids=set();channels_with_rows=set();rows=0;raw=0;current=None;titlebuf=None;titles=[];linkbuf=None;h=hashlib.sha256();channel_icons=0;bad_links=0;observed_start=None;observed_stop=None
     x=expat.ParserCreate()
     def deny(*args):raise ValueError("forbidden DTD/entity")
     x.StartDoctypeDeclHandler=deny;x.EntityDeclHandler=deny;x.ExternalEntityRefHandler=deny
@@ -78,7 +78,7 @@ def validate(path,day):
             if sum(len(a) for a in linkbuf)+len(v)>4096:raise ValueError("URL cap")
             linkbuf.append(v)
     def end(tag):
-        nonlocal titlebuf,linkbuf,rows,bad_links
+        nonlocal titlebuf,linkbuf,rows,bad_links,observed_start,observed_stop
         if len(stack)==3 and stack[:2]==["tv","programme"] and tag=="title":
             titles.append("".join(titlebuf));titlebuf=None
         if len(stack)==3 and stack[:2]==["tv","programme"] and tag=="url":
@@ -88,6 +88,8 @@ def validate(path,day):
             if not any(t.strip() for t in titles):raise ValueError("missing title")
             h.update(json.dumps([*current,titles],ensure_ascii=False,separators=(",",":")).encode()+b"\n")
             channels_with_rows.add(current[0]);rows+=1
+            observed_start=current[1] if observed_start is None else min(observed_start,current[1])
+            observed_stop=current[2] if observed_stop is None else max(observed_stop,current[2])
         stack.pop()
     x.StartElementHandler=start;x.EndElementHandler=end;x.CharacterDataHandler=chars
     with gzip.open(path,"rb") as f:
@@ -98,7 +100,10 @@ def validate(path,day):
         x.Parse(b"",True)
     if not ids or not rows:raise ValueError("empty coverage")
     if bad_links:raise ValueError("unsafe programme URL(s); publication blocked")
-    return {"gzip":n,"xml":raw,"rows":rows,"channels":len(ids),"channels_with_rows":len(channels_with_rows),"channel_icon_count":channel_icons,"sha256":sha(path),"schedule_sha256":h.hexdigest()}
+    return {"gzip":n,"xml":raw,"rows":rows,"channels":len(ids),"channels_with_rows":len(channels_with_rows),"channel_icon_count":channel_icons,"sha256":sha(path),"schedule_sha256":h.hexdigest(),"observed_start_msk":datetime.fromtimestamp(observed_start,TZ).isoformat(),"observed_stop_msk":datetime.fromtimestamp(observed_stop,TZ).isoformat()}
+def coverage_window(day,period):
+    a,b=output_bounds(day_bounds(day),period)
+    return {f"{label}_{zone}":datetime.fromtimestamp(value,tz).isoformat() for label,value in (("start",a),("end_exclusive",b)) for zone,tz in (("msk",TZ),("utc",timezone.utc))}
 def prepare(out,day,report):
     t=time.monotonic()
     pointer=json.loads((out/"current.json").read_text());generation=pointer["generation"]
@@ -117,7 +122,7 @@ def prepare(out,day,report):
     ready.mkdir()
     for name in FILES+("aliases.json",):shutil.copyfile(src/name,ready/name)
     if (ready/"aliases.json").stat().st_size>5*1024**2:raise ValueError("alias cap")
-    manifest={"day_msk":day,"generated_at_utc":datetime.now(timezone.utc).isoformat(),"source_count":len(report["result"]["sources"]),"sources":report["result"]["sources"],"logo_sources":report["result"]["logo_sources"],"icon_links":report["result"]["icon_links"],"logo_head_sample":report["result"].get("logo_head_sample",{}),"requests":report["result"]["requests"],"sizes":validated,"aliases_sha256":sha(ready/"aliases.json"),"unsafe_programme_links_removed":report["result"].get("unsafe_programme_links_removed",0),"validation_seconds":round(time.monotonic()-t,3),"notes":"All 8 gzip CRC and XML parsed, channel references/windows and schedule hashes matched. Source-declared icon links are not individually response-verified; only bounded HEAD sample checked. No images copied. Source programme URLs checked for unsafe credential-bearing patterns."}
+    manifest={"day_msk":day,"coverage":{period:coverage_window(day,period) for period in ("day","week")},"generated_at_utc":datetime.now(timezone.utc).isoformat(),"source_count":len(report["result"]["sources"]),"sources":report["result"]["sources"],"logo_sources":report["result"]["logo_sources"],"icon_links":report["result"]["icon_links"],"logo_head_sample":report["result"].get("logo_head_sample",{}),"requests":report["result"]["requests"],"sizes":validated,"aliases_sha256":sha(ready/"aliases.json"),"unsafe_programme_links_removed":report["result"].get("unsafe_programme_links_removed",0),"validation_seconds":round(time.monotonic()-t,3),"notes":"All 8 gzip CRC and XML parsed, channel references/windows and schedule hashes matched. Source-declared icon links are not individually response-verified; only bounded HEAD sample checked. No images copied. Source programme URLs checked for unsafe credential-bearing patterns."}
     (ready/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2))
     report["publication_validation"]={"seconds":manifest["validation_seconds"],"assets":validated}
     return ready
@@ -135,6 +140,9 @@ def check_assets(remote,local,allow_missing_digest=False):
 
 def readme_block(manifest,tag):
     result=["<!-- televa-epg-status:start -->","## Последняя проверенная телепрограмма",f"Дата сетки: **{manifest['day_msk']}** · сформировано {manifest['generated_at_utc']} UTC · источников расписания: **{manifest['source_count']}**.",f"[Состав и SHA-256](https://github.com/{REPO}/releases/download/{tag}/manifest.json) · [Сопоставления ID](https://github.com/{REPO}/releases/latest/download/aliases.json).","","| Период | Логотипы | Full | Lite |","|---|---|---:|---:|"]
+    if manifest.get("coverage"):
+        c=manifest["coverage"]["day"]
+        result[3:3]=[f"Day: {c['start_msk']} — {c['end_exclusive_msk']} (MSK, end exclusive)."]
     for p,ln in (("day","Сегодня"),("week","7 дней назад + сегодня + 7 вперёд")):
       for s,ls in (("rect","Прямоугольные"),("square","Квадратные")):
         cells=[]

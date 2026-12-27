@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from concurrent.futures import ThreadPoolExecutor
 from xml.parsers import expat
 from xml.sax.saxutils import escape,quoteattr
-from pipeline import setup,read_source,day_bounds,TZ,MAX_GZ,MAX_XML,NoRedirect,atom
+from pipeline import setup,read_source,day_bounds,output_bounds,TZ,MAX_GZ,MAX_XML,NoRedirect,atom
 SUFFIX=r"(?:hdr|sd|hd|fhd|uhd|4k|8k|full\s*hd|hevc|hls|mpegts|mpeg-ts|udp|rtp|orig|original|ориг|оригинал|archive|архив)"
 def normal(s):
     s=U.normalize("NFKC",s or "").casefold().replace("ё","е").strip()
@@ -144,7 +144,7 @@ def insert_gaps(db,n,chosen):
         db.execute("INSERT INTO rows VALUES(?,?,?,?,?,?)",(c,a,b,full,lite,n));added[c]+=1
     db.commit();return added,excluded,overlap
 def measure(db,channels,aliases,icons,bounds,kind,period,variant,path=None):
-    lo,today,tomorrow,hi=bounds;a,b=(today,tomorrow) if period=="day" else (lo,hi)
+    a,b=output_bounds(bounds,period)
     raw=packed=rows=0;z=zlib.compressobj(level=6,wbits=31);f=path.open("wb") if path else None
     def put(v):
         nonlocal raw,packed

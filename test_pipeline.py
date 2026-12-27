@@ -25,8 +25,8 @@ class T(unittest.TestCase):
       for k in ["rect","square"]:
         day=ET.fromstring(gzip.decompress((g/f"day-{k}.xml.gz").read_bytes()))
         lite=ET.fromstring(gzip.decompress((g/f"day-{k}-lite.xml.gz").read_bytes()))
-        self.assertEqual([v.findtext("title") for v in day.findall("programme")],["today","fill"])
-        self.assertEqual(len(lite.findall("programme")),2);self.assertFalse(lite.findall("programme/desc"));self.assertFalse(lite.findall("programme/icon"))
+        self.assertEqual([v.findtext("title") for v in day.findall("programme")],["today","fill","tomorrow"])
+        self.assertEqual(len(lite.findall("programme")),3);self.assertFalse(lite.findall("programme/desc"));self.assertFalse(lite.findall("programme/icon"))
         self.assertEqual(len(lite.findall("channel/icon")),1)
       a.write_bytes(b"invalid")
       r=main(cfg,out,"2026-12-25");self.assertTrue(any(v["source"]=="mirror" and v["status"]=="fresh" for v in r["sources"]));self.assertEqual(r["restored_archive_rows"],1)

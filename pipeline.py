@@ -19,6 +19,9 @@ def day_bounds(day):
     d=datetime.fromisoformat(day).replace(tzinfo=TZ)
     if d.time()!=datetime.min.time():raise ValueError("day must be YYYY-MM-DD")
     return tuple(int((d+timedelta(days=n)).timestamp()) for n in (-7,0,1,8))
+def output_bounds(bounds,period):
+    lo,today,tomorrow,hi=bounds
+    return (today,tomorrow+12*3600) if period=="day" else (lo,hi)
 def atom(path,data):
     fd,tmp=tempfile.mkstemp(dir=path.parent)
     try:
@@ -198,7 +201,7 @@ def restore_archive(db,previous,bounds):
             db.execute("INSERT INTO rows VALUES(?,?,?,?,?,?)",(i,a,b,full,lite,"archive:"+s.removeprefix("archive:")));n+=1
     db.commit();return n
 def output(db,path,period,kind,variant,bounds,cfg,max_gz):
-    lo,today,tomorrow,hi=bounds;a,b=(today,tomorrow) if period=="day" else (lo,hi)
+    a,b=output_bounds(bounds,period)
     raw=0;rows=0
     with path.open("wb") as f,gzip.GzipFile(filename="",mode="wb",fileobj=f,mtime=0,compresslevel=6) as g:
         def put(s):

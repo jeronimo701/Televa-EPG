@@ -106,7 +106,7 @@ def run(cfg, out, day, cap=CAP_GZ):
                 h,data=blob(Path(path));p=logos/(h+".png")
                 if not p.exists():p.write_bytes(data)
                 mapping[(canonical,kind)]=h
-        for period,a,b in [("day",begin,begin+timedelta(days=1)),("week",lo,hi)]:
+        for period,a,b in [("day",begin,begin+timedelta(days=1,hours=12)),("week",lo,hi)]:
             for kind in ("square","rect"):
                 tv=ET.Element("tv")
                 for canonical,title in sorted(catalog.items()):
