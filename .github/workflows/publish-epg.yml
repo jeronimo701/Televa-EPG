@@ -1,7 +1,7 @@
 name: Publish validated Televa EPG
 on:
   schedule:
-    - cron: '15 6 * * *'
+    - cron: '15 6,7,8 * * *'
   workflow_dispatch:
     inputs:
       confirm_publication:
@@ -21,13 +21,20 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Offline regression tests
         run: python3 -m unittest -v
+      - name: Check today's validated publication before downloading sources
+        id: freshness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -u schedule_guard.py
       - name: Build and verify eight real gzip assets
+        if: steps.freshness.outputs.build == 'true'
         shell: bash
         run: |
           set +e
@@ -37,6 +44,7 @@ jobs:
           if test -f control-report.json; then cat control-report.json; fi
           exit "$rc"
       - name: Upload verified draft and atomically promote latest
+        if: steps.freshness.outputs.build == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TELEVA_PUBLICATION_AUTHORIZED: 'true'
