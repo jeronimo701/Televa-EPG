@@ -8,20 +8,20 @@
 
 <!-- televa-epg-status:start -->
 ## Последняя проверенная телепрограмма
-Дата сетки: **2026-12-29** · сформировано 2026-12-29T15:07:00.095176+00:00 UTC · источников расписания: **3**.
-Day: 2026-12-29T00:00:00+03:00 — 2026-12-30T12:00:00+03:00 (MSK, end exclusive).
-[Состав и SHA-256](https://github.com/jeronimo701/Televa-EPG/releases/download/epg-20261229T150700Z-52548131968/manifest.json) · [Сопоставления ID](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/aliases.json).
+Дата сетки: **2026-12-30** · сформировано 2026-12-30T14:28:03.210318+00:00 UTC · источников расписания: **3**.
+Day: 2026-12-30T00:00:00+03:00 — 2026-12-31T12:00:00+03:00 (MSK, end exclusive).
+[Состав и SHA-256](https://github.com/jeronimo701/Televa-EPG/releases/download/epg-20261230T142803Z-52769454583/manifest.json) · [Сопоставления ID](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/aliases.json).
 
 | Период | Логотипы | Full | Lite |
 |---|---|---:|---:|
-| Сегодня | Прямоугольные | [6.35 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/day-rect.xml.gz) | [1.53 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/day-rect-lite.xml.gz) |
-| Сегодня | Квадратные | [6.35 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/day-square.xml.gz) | [1.53 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/day-square-lite.xml.gz) |
-| 7 дней назад + сегодня + 7 вперёд | Прямоугольные | [41.42 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/week-rect.xml.gz) | [8.94 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/week-rect-lite.xml.gz) |
-| 7 дней назад + сегодня + 7 вперёд | Квадратные | [41.42 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/week-square.xml.gz) | [8.94 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/week-square-lite.xml.gz) |
+| Сегодня | Прямоугольные | [6.53 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/day-rect.xml.gz) | [1.55 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/day-rect-lite.xml.gz) |
+| Сегодня | Квадратные | [6.53 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/day-square.xml.gz) | [1.55 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/day-square-lite.xml.gz) |
+| 7 дней назад + сегодня + 7 вперёд | Прямоугольные | [40.57 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/week-rect.xml.gz) | [8.74 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/week-rect-lite.xml.gz) |
+| 7 дней назад + сегодня + 7 вперёд | Квадратные | [40.57 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/week-square.xml.gz) | [8.74 МБ](https://github.com/jeronimo701/Televa-EPG/releases/latest/download/week-square-lite.xml.gz) |
 
-Логотипы: ссылки источников, не копии изображений. Проверка HEAD выборочная (24 URL); verified 0, source-declared 6586, missing 0. Различные пары: 3148, одинаковый fallback: 145.
+Логотипы: ссылки источников, не копии изображений. Проверка HEAD выборочная (24 URL); verified 0, source-declared 6582, missing 0. Различные пары: 3148, одинаковый fallback: 143.
 
-[Неизменяемая генерация epg-20261229T150700Z-52548131968](https://github.com/jeronimo701/Televa-EPG/releases/tag/epg-20261229T150700Z-52548131968). При сбое обновления последняя успешная генерация сохраняется.
+[Неизменяемая генерация epg-20261230T142803Z-52769454583](https://github.com/jeronimo701/Televa-EPG/releases/tag/epg-20261230T142803Z-52769454583). При сбое обновления последняя успешная генерация сохраняется.
 <!-- televa-epg-status:end -->
 
 Скопируйте ссылку нужного варианта в настройку EPG вашего IPTV-плеера. Адреса `releases/latest/download/…` остаются постоянными; не нужно менять их после ежедневного обновления.
